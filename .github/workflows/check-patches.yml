@@ -1,0 +1,74 @@
+name: Check WoW Forever Patch Notes
+
+on:
+  schedule:
+    # Runs every 15 minutes (UTC)
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Run mode'
+        required: true
+        default: 'normal'
+        type: choice
+        options:
+          - normal
+          - test-latest
+          - dry-run
+          - seed
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wow-forever-patch-bot
+  cancel-in-progress: false
+
+jobs:
+  check-patches:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run patch note tracker
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_MENTION: ${{ vars.DISCORD_MENTION }}
+          POST_LATEST_ON_INIT: ${{ vars.POST_LATEST_ON_INIT }}
+          RUN_MODE: ${{ inputs.mode || 'normal' }}
+        run: |
+          case "$RUN_MODE" in
+            test-latest)
+              node src/index.js --test-latest
+              ;;
+            dry-run)
+              node src/index.js --dry-run
+              ;;
+            seed)
+              node src/index.js --seed
+              ;;
+            *)
+              node src/index.js
+              ;;
+          esac
+
+      - name: Commit updated state
+        if: ${{ (inputs.mode || 'normal') == 'normal' || inputs.mode == 'seed' }}
+        run: |
+          if git diff --quiet data/state.json; then
+            echo "No state changes to commit."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/state.json
+          git commit -m "chore: update seen patch notes state [skip ci]"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin HEAD:"${GITHUB_REF_NAME}"

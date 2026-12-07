@@ -1,0 +1,16 @@
+{
+  "name": "wow-forever-patch-bot",
+  "version": "1.0.0",
+  "description": "Automated Discord webhook tracker for World of Warcraft: Forever patch notes, hotfixes, and Blizzard Blue Posts.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "dry-run": "node src/index.js --dry-run",
+    "seed": "node src/index.js --seed",
+    "test-latest": "node src/index.js --test-latest",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
