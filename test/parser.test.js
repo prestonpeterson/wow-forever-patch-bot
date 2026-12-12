@@ -2,57 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  computeContentHash,
-  extractBlizzardArticleHtml,
-  extractSignificantTokens,
   extractStructuredHighlights,
-  splitLatestDatedSection,
 } from '../src/html.js';
-import { isWoWForeverPatchNews } from '../src/blizzardNews.js';
 import { isCandidateBluePost, isSubstantiveBluePost } from '../src/blizzardForums.js';
 import {
   createEmptyState,
-  findDuplicateFingerprint,
-  isNewsItemUnseen,
-  recordItemSeen,
+  isForumPostUnseen,
+  recordForumPostSeen,
 } from '../src/state.js';
 import { buildDiscordPayload } from '../src/discord.js';
-
-test('extractBlizzardArticleHtml parses Next.js RSC flight payload', () => {
-  const htmlBody =
-    '<p><strong><span style="color:#daa520">December 4, 2026</span></strong></p><p><strong>Classes</strong></p><ul><li><strong>Hunter</strong><ul><li>Arcane Shot damage reduced by 30%.</li></ul></li></ul>';
-  const byteLenHex = Buffer.byteLength(htmlBody, 'utf8').toString(16);
-  const fakePage = `
-    <html><body>
-      <script>self.__next_f.push([1,"35:T${byteLenHex},"])</script>
-      <script>self.__next_f.push([1,${JSON.stringify(htmlBody)}])</script>
-      <script>self.__next_f.push([1,"31:[\\"$\\",\\"section\\",null,{\\"className\\":\\"blog\\",\\"dangerouslySetInnerHTML\\":{\\"__html\\":\\"$35\\"}}]\\n"])</script>
-    </body></html>
-  `;
-
-  const extracted = extractBlizzardArticleHtml(fakePage);
-  assert.equal(extracted, htmlBody);
-});
-
-test('splitLatestDatedSection isolates only the newest date in a rolling hotfix post', () => {
-  const rollingHtml = `
-    <p>Here you will find a list of hotfixes that address various issues related to World of Warcraft: Forever.</p>
-    <hr />
-    <p><strong><span style="color:#daa520">December 4, 2026</span></strong></p>
-    <p><strong>Classes</strong></p>
-    <ul><li>Hunter Arcane Shot nerfed by 30%.</li></ul>
-    <hr />
-    <p><strong><span style="color:#daa520">December 3, 2026</span></strong></p>
-    <p><strong>Quests</strong></p>
-    <ul><li>Old quest fix from yesterday.</li></ul>
-  `;
-
-  const section = splitLatestDatedSection(rollingHtml);
-  assert.equal(section.dateLabel, 'December 4, 2026');
-  assert.equal(section.isRolling, true);
-  assert.match(section.html, /Arcane Shot/);
-  assert.doesNotMatch(section.html, /Old quest fix/);
-});
 
 test('extractStructuredHighlights balances highlights round-robin across classes and categories', () => {
   const html = `
@@ -88,85 +46,90 @@ test('extractStructuredHighlights balances highlights round-robin across classes
   assert.equal(result.intro, 'We are deploying class tuning across multiple specs today.');
   assert.equal(result.totalChanges, 6);
   assert.equal(result.highlights.length, 4);
-  // First 3 bullets should cover Druid, Hunter, and Blackmaw Hold (round-robin!)
   assert.match(result.highlights[0], /\*\*Druid:\*\*/);
   assert.match(result.highlights[1], /\*\*Hunter:\*\*/);
   assert.match(result.highlights[2], /\*\*Dungeons — Blackmaw Hold:\*\*/);
   assert.deepEqual(result.categories, ['Classes (Druid, Hunter)', 'Dungeons']);
 });
 
-test('isWoWForeverPatchNews filters WoW: Forever patch/hotfix posts accurately', () => {
-  assert.equal(
-    isWoWForeverPatchNews({
-      contentType: 'blogs',
-      properties: {
-        title: 'WoW: Forever Hotfixes - December 4, 2026',
-        summary: 'Hotfixes for World of Warcraft: Forever.',
-        category: 'News',
-      },
-    }),
-    true
-  );
-
-  // Exclude non-patch WoW: Forever marketing/lore
-  assert.equal(
-    isWoWForeverPatchNews({
-      contentType: 'blogs',
-      properties: {
-        title: 'Watch the WoW: Forever Short Story, “The Road to Eternity”',
-        summary: 'Join Wild King Blackthorne for a special reading.',
-        category: 'News',
-      },
-    }),
-    false
-  );
-
-  // Exclude Retail/Classic hotfixes that are not WoW: Forever
-  assert.equal(
-    isWoWForeverPatchNews({
-      contentType: 'blogs',
-      properties: {
-        title: 'Hotfixes: December 4, 2026',
-        summary: 'Hotfixes for World of Warcraft: Midnight and Classic Era.',
-        category: 'News',
-      },
-    }),
-    false
-  );
-});
-
-test('Blizzard Forums filters accept tuning/hotfix Blue Posts and reject chatter & mirrors', () => {
-  assert.equal(
-    isCandidateBluePost({
+test('Blizzard Forums filters accept hotfixes, tuning, and gameplay adjustment Blue Posts', () => {
+  const accepted = [
+    {
       id: 31181612,
       category_id: 347,
       primary_group_name: 'community-manager',
       topic_title: 'Class Tuning Incoming – December 4, 7',
-    }),
-    true
-  );
+    },
+    {
+      id: 31290968,
+      category_id: 347,
+      primary_group_name: 'community-manager',
+      topic_title: 'Adjustments to Consumables are Now Live - December 11',
+    },
+    {
+      id: 31276332,
+      category_id: 347,
+      primary_group_name: 'community-manager',
+      topic_title: 'WoW Forever Raid Adjustments – December 10',
+    },
+    {
+      id: 31279005,
+      category_id: 352,
+      primary_group_name: 'community-manager',
+      topic_title: 'WoW: Forever Hotfixes - December 10, 2026',
+    },
+  ];
 
-  // Reject automated Blizzard News mirrors (api_users)
-  assert.equal(
-    isCandidateBluePost({
+  for (const post of accepted) {
+    assert.equal(
+      isCandidateBluePost(post),
+      true,
+      `Expected to accept "${post.topic_title}"`
+    );
+  }
+});
+
+test('Blizzard Forums filters reject podcasts, support threads, non-Forever, mirrors, and chatter', () => {
+  const rejected = [
+    {
       id: 31224232,
       category_id: 171,
       primary_group_name: 'api_users',
       topic_title: 'WoW: Forever Hotfixes - December 4, 2026',
-    }),
-    false
-  );
-
-  // Reject billing/subscription issues in WoW: Forever category
-  assert.equal(
-    isCandidateBluePost({
+    },
+    {
+      id: 31272255,
+      category_id: 347,
+      primary_group_name: 'community-manager',
+      topic_title: 'The WoW Forever Podcast: Episode 10 - Game Design and Development Philosophy',
+    },
+    {
       id: 31190077,
       category_id: 347,
       primary_group_name: 'community-manager',
       topic_title: 'Subscription Purchase Issue - December 4',
-    }),
-    false
-  );
+    },
+    {
+      id: 31255691,
+      category_id: 352,
+      primary_group_name: 'community-manager',
+      topic_title: 'Character Gone',
+    },
+    {
+      id: 31260000,
+      category_id: 171,
+      primary_group_name: 'community-manager',
+      topic_title: 'World of Warcraft: Midnight Hotfixes - December 9',
+    },
+  ];
+
+  for (const post of rejected) {
+    assert.equal(
+      isCandidateBluePost(post),
+      false,
+      `Expected to reject "${post.topic_title}"`
+    );
+  }
 
   // Reject short CM banter reply quoting a player
   assert.equal(
@@ -181,85 +144,50 @@ test('Blizzard Forums filters accept tuning/hotfix Blue Posts and reject chatter
   // Accept daily hotfix reply in rolling hotfixes thread
   assert.equal(
     isSubstantiveBluePost({
-      post_number: 19,
+      post_number: 23,
       reply_to_post_number: null,
-      cooked: '<p><strong>December 4, 2026</strong></p><ul><li>Arcane Shot damage reduced by 30%.</li></ul>',
+      cooked: '<p><strong>December 10, 2026</strong></p><ul><li>Explosive Trap fixed.</li></ul>',
     }),
     true
   );
 });
 
-test('cross-source deduplication catches identical News + Forum hotfixes', () => {
+test('state tracks seen forum post IDs cleanly', () => {
   const state = createEmptyState();
-  const sharedText =
-    'December 4 2026 Classes Hunter Strider Kick now shares a cooldown with Aimed Shot and Multi-Shot. Arcane Shot damage reduced by 30%. Blackmaw Hold Elder Bloodmane Purge spell can no longer remove player buffs.';
-
-  const newsItem = {
-    source: 'blizzard-news',
-    newsId: '24315281',
-    title: 'WoW: Forever Hotfixes - December 4, 2026',
-    publishedAt: new Date().toISOString(),
-    dateLabel: 'December 4, 2026',
-    contentHash: computeContentHash(sharedText),
-    tokens: extractSignificantTokens(sharedText),
+  const post = {
+    postId: '31290968',
+    topicId: '2447585',
+    title: 'Adjustments to Consumables are Now Live - December 11',
+    publishedAt: '2026-12-11T22:06:43.435Z',
+    contentHash: 'abc123',
   };
 
-  assert.equal(isNewsItemUnseen(newsItem, state), true);
-  recordItemSeen(newsItem, state, { recordFingerprint: true });
-  assert.equal(isNewsItemUnseen(newsItem, state), false);
-
-  const forumMirror = {
-    source: 'blizzard-forums',
-    postId: '31190252',
-    topicId: '2403040',
-    title: 'WoW: Forever Hotfixes - December 4, 2026',
-    publishedAt: new Date().toISOString(),
-    dateLabel: 'December 4, 2026',
-    contentHash: computeContentHash(`${sharedText} Extra punctuation!`),
-    tokens: extractSignificantTokens(`${sharedText} Reginald Windsor immune to Sap.`),
-  };
-
-  const dup = findDuplicateFingerprint(forumMirror, state);
-  assert.ok(dup, 'Expected forum hotfix mirror to be detected as duplicate of Blizzard News');
-  assert.equal(dup.source, 'blizzard-news');
-
-  // A much larger multi-class tuning post containing the Hunter subset should NOT be deduplicated
-  const broadTuningPost = {
-    source: 'blizzard-forums',
-    postId: '31181612',
-    topicId: '2438971',
-    title: 'Class Tuning Incoming – December 4, 7',
-    publishedAt: new Date().toISOString(),
-    dateLabel: null,
-    contentHash: computeContentHash('broad-tuning'),
-    tokens: extractSignificantTokens(
-      `${sharedText} Druid Natural Reaction Dodge Thick Hide Lacerate Maul Primal Bite Paladin Righteous Fury Holy Shock Oath of Light Priest Shadow Weaving Mind Flay Rogue Eviscerate Deadly Poison Instant Poison Garrote Rupture Mutilate Aggression Hemorrhage Shaman Call of Thunder Lightning Mastery Maelstrom Weapon`
-    ),
-  };
-  assert.equal(findDuplicateFingerprint(broadTuningPost, state), null);
+  assert.equal(isForumPostUnseen(post, state), true);
+  recordForumPostSeen(post, state);
+  assert.equal(isForumPostUnseen(post, state), false);
 });
 
-test('buildDiscordPayload creates valid Discord embed with highlights and link', () => {
+test('buildDiscordPayload creates valid Discord embed for Blue Post', () => {
   const payload = buildDiscordPayload(
     {
-      source: 'blizzard-news',
-      sourceLabel: 'Blizzard News',
-      title: 'WoW: Forever Hotfixes - December 4, 2026',
-      url: 'https://news.blizzard.com/en-us/article/24315281/wow-forever-hotfixes-december-4-2026',
-      publishedAt: '2026-12-05T02:12:20Z',
-      intro: 'Latest hotfixes for World of Warcraft: Forever.',
-      categories: ['Classes (Hunter)', 'Dungeons', 'Quests'],
-      highlights: ['**Hunter:** Arcane Shot damage reduced by 30%.'],
-      totalChanges: 9,
-      thumbnailUrl: 'https://bnetcmsus-a.akamaihd.net/cms/example.png',
+      source: 'blizzard-forums',
+      sourceLabel: 'Blizzard Blue Post • Kaivax (Community Manager)',
+      title: 'Adjustments to Consumables are Now Live - December 11',
+      url: 'https://us.forums.blizzard.com/en/wow/t/adjustments-to-consumables-are-now-live-december-11/2447585/1',
+      publishedAt: '2026-12-11T22:06:43.435Z',
+      intro: 'We have deployed adjustments to raid consumables.',
+      categories: ['Alchemy', 'Herbalism'],
+      highlights: ['**Alchemy:** Flask crafting costs reduced.'],
+      totalChanges: 5,
     },
     { mention: '<@&999>' }
   );
 
   assert.equal(payload.content, '<@&999>');
   assert.equal(payload.embeds.length, 1);
+  assert.equal(payload.embeds[0].color, 0x00aeff);
   assert.match(payload.embeds[0].description, /Top Highlights/);
-  assert.match(payload.embeds[0].description, /and 8 more changes/);
+  assert.match(payload.embeds[0].description, /and 4 more changes/);
   assert.match(payload.embeds[0].description, /Read the full notes/);
   assert.equal(payload.embeds[0].fields[0].name, 'Areas Updated');
 });

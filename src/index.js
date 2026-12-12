@@ -1,15 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fetchBlizzardForumUpdates } from './blizzardForums.js';
-import { fetchBlizzardNewsUpdates } from './blizzardNews.js';
 import { ROOT_DIR } from './config.js';
 import { buildDiscordPayload, sendDiscordWebhook } from './discord.js';
 import {
-  findDuplicateFingerprint,
   isForumPostUnseen,
-  isNewsItemUnseen,
   loadState,
-  recordItemSeen,
+  recordForumPostSeen,
   saveState,
 } from './state.js';
 
@@ -57,7 +54,7 @@ function parseFlags(argv) {
 function printPreview(item, payload) {
   const embed = payload.embeds[0];
   console.log('\n============================================================');
-  console.log(`[${item.source}] ${embed.title}`);
+  console.log(`[blizzard-forums] ${embed.title}`);
   console.log(`Author: ${embed.author?.name}`);
   console.log(`URL:    ${embed.url}`);
   console.log(`Date:   ${embed.timestamp}`);
@@ -71,35 +68,6 @@ function printPreview(item, payload) {
   console.log('============================================================');
 }
 
-async function fetchAllSources(knownForumPostIds) {
-  const results = { news: [], forums: [], errors: [] };
-
-  const [newsRes, forumRes] = await Promise.allSettled([
-    fetchBlizzardNewsUpdates(),
-    fetchBlizzardForumUpdates(knownForumPostIds),
-  ]);
-
-  if (newsRes.status === 'fulfilled') {
-    results.news = newsRes.value;
-  } else {
-    console.error(`[BlizzardNews] Fetch failed: ${newsRes.reason?.message || newsRes.reason}`);
-    results.errors.push(newsRes.reason);
-  }
-
-  if (forumRes.status === 'fulfilled') {
-    results.forums = forumRes.value;
-  } else {
-    console.error(`[BlizzardForums] Fetch failed: ${forumRes.reason?.message || forumRes.reason}`);
-    results.errors.push(forumRes.reason);
-  }
-
-  if (results.errors.length === 2) {
-    throw new Error('Both Blizzard News and Blizzard Forums fetches failed.');
-  }
-
-  return results;
-}
-
 async function main() {
   await loadDotEnv();
   const flags = parseFlags(process.argv);
@@ -109,12 +77,13 @@ async function main() {
     String(process.env.POST_LATEST_ON_INIT || '').toLowerCase() === 'true';
 
   const state = await loadState();
-  const knownForumPostIds = flags.testLatest || flags.dryRun
-    ? new Set()
-    : new Set(Object.keys(state.seenForumPosts));
+  const knownForumPostIds =
+    flags.testLatest || flags.dryRun
+      ? new Set()
+      : new Set(Object.keys(state.seenForumPosts));
 
   console.log(
-    `[Tracker] Checking Blizzard News and Forums Blue Posts... (mode: ${
+    `[Tracker] Checking Blizzard Forums Blue Posts... (mode: ${
       flags.dryRun
         ? 'dry-run'
         : flags.seedOnly
@@ -125,24 +94,24 @@ async function main() {
     })`
   );
 
-  const { news, forums } = await fetchAllSources(knownForumPostIds);
+  const forums = await fetchBlizzardForumUpdates(knownForumPostIds);
   const substantiveForums = forums.filter((p) => !p.skippedChatter);
   const chatterForums = forums.filter((p) => p.skippedChatter);
 
   console.log(
-    `[Tracker] Found ${news.length} WoW: Forever news item(s) and ${substantiveForums.length} substantive Blue Post(s) (${chatterForums.length} minor reply skipped).`
+    `[Tracker] Found ${substantiveForums.length} substantive Blue Post(s) (${chatterForums.length} minor reply skipped).`
   );
 
-  // Mode 1: --test-latest (send the single newest item to verify Discord Webhook)
+  // Mode 1: --test-latest (send the single newest Blue Post to verify Discord Webhook)
   if (flags.testLatest) {
-    const allItems = [...news, ...substantiveForums].sort(
+    const sorted = [...substantiveForums].sort(
       (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
     );
-    if (allItems.length === 0) {
-      console.log('[Tracker] No WoW: Forever patch notes found to test.');
+    if (sorted.length === 0) {
+      console.log('[Tracker] No WoW: Forever Blue Posts found to test.');
       return;
     }
-    const latest = allItems[0];
+    const latest = sorted[0];
     const payload = buildDiscordPayload(latest, { mention });
     printPreview(latest, payload);
     if (!webhookUrl) {
@@ -156,33 +125,29 @@ async function main() {
   // Mode 2: First-run seeding (or explicit --seed) so we never spam historical notes
   if (flags.seedOnly || (!state.initialized && !flags.dryRun)) {
     let stateChanged = !state.initialized;
-    const allSubstantive = [...news, ...substantiveForums].sort(
+    const sorted = [...substantiveForums].sort(
       (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
     );
 
-    for (const item of news) {
-      recordItemSeen(item, state, { recordFingerprint: true });
-      stateChanged = true;
-    }
     for (const item of substantiveForums) {
-      recordItemSeen(item, state, { recordFingerprint: true });
+      recordForumPostSeen(item, state);
       stateChanged = true;
     }
     for (const chatter of chatterForums) {
-      recordItemSeen(chatter, state, { recordFingerprint: false });
+      recordForumPostSeen(chatter, state);
       stateChanged = true;
     }
 
     state.initialized = true;
 
-    if (!flags.seedOnly && postLatestOnInit && allSubstantive.length > 0 && webhookUrl) {
-      const latest = allSubstantive[0];
+    if (!flags.seedOnly && postLatestOnInit && sorted.length > 0 && webhookUrl) {
+      const latest = sorted[0];
       const payload = buildDiscordPayload(latest, { mention });
       await sendDiscordWebhook(webhookUrl, payload);
-      console.log(`[Tracker] Initialized state and posted latest item: "${latest.title}"`);
+      console.log(`[Tracker] Initialized state and posted latest Blue Post: "${latest.title}"`);
     } else {
       console.log(
-        `[Tracker] Initialized state with ${news.length} news and ${substantiveForums.length} Blue Post(s) (no historical spam sent).`
+        `[Tracker] Initialized state with ${substantiveForums.length} Blue Post(s) (no historical spam sent).`
       );
     }
 
@@ -195,69 +160,26 @@ async function main() {
   // Mode 3: Normal check (or --dry-run)
   let stateChanged = false;
 
-  // Record skipped chatter replies so we don't keep fetching their post JSON
   for (const chatter of chatterForums) {
     if (isForumPostUnseen(chatter, state)) {
-      recordItemSeen(chatter, state, { recordFingerprint: false });
+      recordForumPostSeen(chatter, state);
       stateChanged = true;
     }
   }
 
-  // Collect unseen items (Blizzard News first so it takes precedence when mirrored on Forums)
-  const unseenNews = news
-    .filter((item) => isNewsItemUnseen(item, state))
-    .sort((a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime());
-
-  const unseenForums = substantiveForums
+  const toPost = substantiveForums
     .filter((item) => isForumPostUnseen(item, state))
     .sort((a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime());
 
-  const candidateQueue = [...unseenNews, ...unseenForums];
-  const toPost = [];
-
-  // Working copy of fingerprints so duplicates within the same run are also caught
-  const tempState = {
-    recentFingerprints: [...state.recentFingerprints],
-  };
-
-  for (const item of candidateQueue) {
-    const dup = findDuplicateFingerprint(item, tempState);
-    if (dup) {
-      console.log(
-        `[Tracker] Skipping cross-source duplicate "${item.title}" (${item.source}) — already covered by "${dup.title}" (${dup.source}).`
-      );
-      if (!flags.dryRun) {
-        recordItemSeen(item, state, { recordFingerprint: false });
-        stateChanged = true;
-      }
-      continue;
-    }
-
-    toPost.push(item);
-    tempState.recentFingerprints.push({
-      source: item.source,
-      title: item.title,
-      dateLabel: item.dateLabel || null,
-      hash: item.contentHash,
-      tokens: item.tokens || [],
-      postedAt: item.publishedAt || new Date().toISOString(),
-    });
-  }
-
-  // Sort final outgoing posts chronologically (oldest -> newest)
-  toPost.sort(
-    (a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime()
-  );
-
   if (toPost.length === 0) {
-    console.log('[Tracker] No new WoW: Forever patch notes or Blue Posts.');
+    console.log('[Tracker] No new WoW: Forever Blue Posts.');
     if (!flags.dryRun && stateChanged) {
       await saveState(state);
     }
     return;
   }
 
-  console.log(`[Tracker] ${toPost.length} new update(s) ready to post.`);
+  console.log(`[Tracker] ${toPost.length} new Blue Post(s) ready to post.`);
 
   if (!flags.dryRun && !webhookUrl) {
     throw new Error('DISCORD_WEBHOOK_URL is not set.');
@@ -273,8 +195,8 @@ async function main() {
     }
 
     await sendDiscordWebhook(webhookUrl, payload);
-    console.log(`[Tracker] Posted to Discord: [${item.source}] "${item.title}"`);
-    recordItemSeen(item, state, { recordFingerprint: true });
+    console.log(`[Tracker] Posted to Discord: "${item.title}"`);
+    recordForumPostSeen(item, state);
     stateChanged = true;
 
     // Save incrementally after each successful post so a crash mid-batch never double-posts

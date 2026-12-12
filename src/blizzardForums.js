@@ -2,7 +2,7 @@ import {
   ALLOWED_STAFF_GROUPS,
   BLIZZARD_BLUE_TRACKER_URL,
   BLIZZARD_FORUMS_BASE_URL,
-  EXCLUDED_NEWS_REGEX,
+  EXCLUDED_TOPIC_REGEX,
   FETCH_TIMEOUT_MS,
   PATCH_KEYWORDS_REGEX,
   USER_AGENT,
@@ -11,7 +11,6 @@ import {
 } from './config.js';
 import {
   computeContentHash,
-  extractSignificantTokens,
   extractStructuredHighlights,
   stripHtml,
 } from './html.js';
@@ -31,12 +30,12 @@ export function isCandidateBluePost(post) {
     return false;
   }
 
-  // Exclude billing, account, subscription, and marketing topics
-  if (EXCLUDED_NEWS_REGEX.test(post.topic_title)) {
+  // Exclude billing, account, subscription, podcast, and marketing topics
+  if (EXCLUDED_TOPIC_REGEX.test(post.topic_title)) {
     return false;
   }
 
-  // Must be about patch notes, hotfixes, class tuning, development notes, or balance changes
+  // Must be about patch notes, hotfixes, tuning, adjustments, or game changes
   return PATCH_KEYWORDS_REGEX.test(post.topic_title);
 }
 
@@ -46,7 +45,7 @@ const DATE_LINE_REGEX =
 export function isSubstantiveBluePost(postDetail) {
   if (!postDetail?.cooked) return false;
 
-  // Always allow original topic posts (e.g. "Class Tuning Incoming – December 4, 7")
+  // Always allow original topic posts (e.g. "Class Tuning Incoming", "Adjustments to Consumables")
   if (postDetail.post_number === 1) {
     return true;
   }
@@ -120,7 +119,6 @@ export async function fetchBlizzardForumUpdates(knownPostIds = new Set()) {
     }
 
     if (!isSubstantiveBluePost(detail)) {
-      // Return a skipped marker so we can still mark chatter replies as seen and avoid re-fetching
       updates.push({
         source: 'blizzard-forums',
         skippedChatter: true,
@@ -135,10 +133,7 @@ export async function fetchBlizzardForumUpdates(knownPostIds = new Set()) {
     const parsed = extractStructuredHighlights(detail.cooked);
     const firstDateMatch = parsed.plainText.slice(0, 120).match(DATE_LINE_REGEX);
     const dateLabel = firstDateMatch ? firstDateMatch[0] : null;
-
-    const fingerprintSource = parsed.plainText || post.topic_title;
-    const contentHash = computeContentHash(fingerprintSource);
-    const tokens = extractSignificantTokens(fingerprintSource);
+    const contentHash = computeContentHash(parsed.plainText || post.topic_title);
 
     const authorName = detail.name || detail.username || post.username || 'Blizzard';
     const authorRole = detail.user_title || post.user_title || 'Blue Post';
@@ -164,13 +159,11 @@ export async function fetchBlizzardForumUpdates(knownPostIds = new Set()) {
       publishedAt: post.created_at || detail.created_at || new Date().toISOString(),
       dateLabel,
       author: authorName,
-      thumbnailUrl: null,
       intro: parsed.intro,
       categories: parsed.categories,
       highlights: parsed.highlights,
       totalChanges: parsed.totalChanges,
       contentHash,
-      tokens,
     });
   }
 
