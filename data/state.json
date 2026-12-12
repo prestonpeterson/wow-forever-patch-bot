@@ -1,7 +1,7 @@
 {
   "version": 2,
   "initialized": true,
-  "lastRunAt": "2026-12-12T05:34:42.703Z",
+  "lastRunAt": "2026-12-12T08:21:44.587Z",
   "seenForumPosts": {
     "31171534": {
       "topicId": "2403040",
@@ -90,6 +90,22 @@
       "contentHash": "c0256dc4536de33d",
       "skippedChatter": false,
       "seenAt": "2026-12-12T05:34:42.702Z"
+    },
+    "31295661": {
+      "topicId": "2447984",
+      "title": "WoW Forever Class Tuning Incoming - December 15",
+      "publishedAt": "2026-12-12T05:55:21.882Z",
+      "contentHash": "4e9f1be027dc8039",
+      "skippedChatter": false,
+      "seenAt": "2026-12-12T08:21:43.279Z"
+    },
+    "31295663": {
+      "topicId": "2447984",
+      "title": "WoW Forever Class Tuning Incoming - December 15",
+      "publishedAt": "2026-12-12T05:56:24.500Z",
+      "contentHash": "f30ca58d4f4a9aae",
+      "skippedChatter": false,
+      "seenAt": "2026-12-12T08:21:44.586Z"
     }
   }
 }
