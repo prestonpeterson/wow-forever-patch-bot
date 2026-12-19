@@ -1,7 +1,7 @@
 {
   "version": 2,
   "initialized": true,
-  "lastRunAt": "2026-12-18T01:47:55.326Z",
+  "lastRunAt": "2026-12-19T01:58:40.603Z",
   "seenForumPosts": {
     "31171534": {
       "topicId": "2403040",
@@ -146,6 +146,14 @@
       "contentHash": "ee578acf81035c9b",
       "skippedChatter": false,
       "seenAt": "2026-12-18T01:47:55.325Z"
+    },
+    "31387334": {
+      "topicId": "2403040",
+      "title": "WoW: Forever Hotfixes - December 18, 2026",
+      "publishedAt": "2026-12-19T01:17:20.721Z",
+      "contentHash": "a942fb073737a16b",
+      "skippedChatter": false,
+      "seenAt": "2026-12-19T01:58:40.601Z"
     }
   }
 }
